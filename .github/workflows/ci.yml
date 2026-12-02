@@ -15,5 +15,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m compileall -q atropos.py
+      - run: python -m pip install pytest
+      - run: python -m compileall -q atropos.py test_atropos.py
+      - run: pytest -q
       - run: python atropos.py --selftest
