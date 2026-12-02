@@ -1167,20 +1167,59 @@ def load_config(path: Optional[str]) -> Dict[str, Any]:
     return cfg
 
 
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an integer") from error
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return parsed
+
+
+def _positive_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a number") from error
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError("must be finite and positive")
+    return parsed
+
+
+def _nonnegative_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a number") from error
+    if not math.isfinite(parsed) or parsed < 0:
+        raise argparse.ArgumentTypeError("must be finite and non-negative")
+    return parsed
+
+
+def _header(value: str) -> str:
+    name, separator, content = value.partition(":")
+    if not separator or not name.strip() or not content.strip() or any(c in name for c in "\\r\\n"):
+        raise argparse.ArgumentTypeError("header must use 'Name: value' format")
+    if any(c in content for c in "\\r\\n"):
+        raise argparse.ArgumentTypeError("header values must be a single line")
+    return value
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="atropos", description="It watches the panic. It cuts the noise.")
     ap.add_argument("--demo", action="store_true", help="run on the built-in simulated feed (default)")
-    ap.add_argument("--bench", nargs="?", const=20_000, type=int, metavar="N", help="synthetic benchmark on N posts")
+    ap.add_argument("--bench", nargs="?", const=20_000, type=_positive_int, metavar="N", help="synthetic benchmark on N posts")
     ap.add_argument("--selftest", action="store_true", help="run security/invariant checks")
     ap.add_argument("--url", help="poll a JSON/NDJSON endpoint; may contain {{secret:NAME}}")
-    ap.add_argument("--header", action="append", default=[], help='"Name: value" (placeholders allowed)')
+    ap.add_argument("--header", action="append", type=_header, default=[], help='"Name: value" (placeholders allowed)')
     ap.add_argument("--allow-host", action="append", help="restrict outbound hosts (repeatable)")
-    ap.add_argument("--interval", type=float, default=5.0)
+    ap.add_argument("--interval", type=_positive_float, default=5.0)
     ap.add_argument("--rules", help="JSON config: {rules, prior, conviction, window_seconds}")
-    ap.add_argument("--window", type=float, help="window length in seconds")
-    ap.add_argument("--batches", type=int, default=12)
-    ap.add_argument("--per-batch", type=int, default=60)
-    ap.add_argument("--delay", type=float, default=0.0, help="seconds between simulated batches")
+    ap.add_argument("--window", type=_positive_float, help="window length in seconds")
+    ap.add_argument("--batches", type=_positive_int, default=12)
+    ap.add_argument("--per-batch", type=_positive_int, default=60)
+    ap.add_argument("--delay", type=_nonnegative_float, default=0.0, help="seconds between simulated batches")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--json", action="store_true", help="emit NDJSON signals")
     ap.add_argument("--explain", action="store_true", help="print pruning reasons at exit")
