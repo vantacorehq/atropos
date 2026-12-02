@@ -130,6 +130,10 @@ class Vault:
                 self.put(key[len(env_prefix):], val)
 
     def put(self, name: str, value: str) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+            raise ValueError("secret name must contain only letters, digits, and underscores")
+        if not isinstance(value, str) or len(value) < 6:
+            raise ValueError("secret values must be strings of at least 6 characters")
         self._store[name] = value
         self._red.register(name, value)
 
@@ -150,6 +154,27 @@ class TransportError(RuntimeError):
     pass
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Keep redirects inside the configured host boundary and forbid HTTPS downgrade."""
+
+    def __init__(self, allow_hosts: Optional[set]) -> None:
+        super().__init__()
+        self.allow_hosts = allow_hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        source = urllib.parse.urlsplit(req.full_url)
+        if target.scheme not in ("http", "https") or not target.hostname:
+            raise TransportError("redirect target is not an HTTP(S) URL")
+        if target.username or target.password:
+            raise TransportError("redirect target must not contain URL credentials")
+        if source.scheme == "https" and target.scheme != "https":
+            raise TransportError("HTTPS downgrade redirects are not allowed")
+        if self.allow_hosts is not None and target.hostname.lower() not in self.allow_hosts:
+            raise TransportError(f"redirect host '{target.hostname}' not in allowlist")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class SecureTransport:
     """
     stdlib HTTP client with secret injection at the last possible moment.
@@ -159,8 +184,14 @@ class SecureTransport:
 
     def __init__(self, vault: Vault, redactor: Redactor, *, allow_hosts: Optional[Sequence[str]] = None,
                  timeout: float = 10.0, max_bytes: int = 4_000_000, retries: int = 2) -> None:
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be finite and positive")
+        if max_bytes < 0:
+            raise ValueError("max_bytes must be non-negative")
+        if retries < 0:
+            raise ValueError("retries must be non-negative")
         self.vault, self.red = vault, redactor
-        self.allow_hosts = set(h.lower() for h in allow_hosts) if allow_hosts else None
+        self.allow_hosts = None if allow_hosts is None else {h.lower() for h in allow_hosts}
         self.timeout, self.max_bytes, self.retries = timeout, max_bytes, retries
 
     async def request(self, method: str, url: str, headers: Optional[Mapping[str, str]] = None,
@@ -181,19 +212,25 @@ class SecureTransport:
             raise TransportError(f"host '{parts.hostname}' not in allowlist")
         real_headers.setdefault("User-Agent", f"atropos/{__version__}")
         last = "unknown error"
-        for attempt in range(self.retries + 1):
+        retryable = method.upper() in {"GET", "HEAD", "OPTIONS"}
+        attempts = self.retries + 1 if retryable else 1
+        opener = urllib.request.build_opener(_SafeRedirectHandler(self.allow_hosts))
+        for attempt in range(attempts):
             try:
                 req = urllib.request.Request(real_url, data=body, headers=real_headers, method=method)
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with opener.open(req, timeout=self.timeout) as resp:
                     data = resp.read(self.max_bytes + 1)
                 if len(data) > self.max_bytes:
                     raise TransportError("response exceeds max_bytes")
                 return data
             except TransportError:
                 raise
+            except urllib.error.HTTPError as exc:
+                raise TransportError(f"HTTP status {exc.code}") from None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last = self.red.mask(f"{type(exc).__name__}: {exc}")
-                time.sleep(min(2.0, 0.25 * 2 ** attempt))
+                if attempt + 1 < attempts:
+                    time.sleep(min(2.0, 0.25 * 2 ** attempt))
         raise TransportError(last) from None
 
 
