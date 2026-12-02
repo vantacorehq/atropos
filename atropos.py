@@ -184,14 +184,24 @@ class SecureTransport:
 
     def __init__(self, vault: Vault, redactor: Redactor, *, allow_hosts: Optional[Sequence[str]] = None,
                  timeout: float = 10.0, max_bytes: int = 4_000_000, retries: int = 2) -> None:
-        if not math.isfinite(timeout) or timeout <= 0:
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be finite and positive")
-        if max_bytes < 0:
-            raise ValueError("max_bytes must be non-negative")
-        if retries < 0:
-            raise ValueError("retries must be non-negative")
+        if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 0:
+            raise ValueError("max_bytes must be a non-negative integer")
+        if not isinstance(retries, int) or isinstance(retries, bool) or retries < 0:
+            raise ValueError("retries must be a non-negative integer")
+        if allow_hosts is not None:
+            if isinstance(allow_hosts, (str, bytes)):
+                raise TypeError("allow_hosts must be a sequence of host names, not a string")
+            normalized = set()
+            for host in allow_hosts:
+                if not isinstance(host, str) or not host or host.strip() != host or any(c in host for c in "/:@?#"):
+                    raise ValueError("allow_hosts entries must be plain host names")
+                normalized.add(host.lower().rstrip("."))
+            self.allow_hosts = normalized
+        else:
+            self.allow_hosts = None
         self.vault, self.red = vault, redactor
-        self.allow_hosts = None if allow_hosts is None else {h.lower() for h in allow_hosts}
         self.timeout, self.max_bytes, self.retries = timeout, max_bytes, retries
 
     async def request(self, method: str, url: str, headers: Optional[Mapping[str, str]] = None,
@@ -806,6 +816,10 @@ class Atropos:
     def __init__(self, rules: Sequence[Mapping[str, str]] = DEFAULT_RULES, *, prior: str = DEFAULT_PRIOR,
                  conviction: str = DEFAULT_CONVICTION, window_seconds: float = 300.0, max_window: int = 20_000,
                  redactor: Optional[Redactor] = None) -> None:
+        if not isinstance(window_seconds, (int, float)) or isinstance(window_seconds, bool) or not math.isfinite(window_seconds) or window_seconds <= 0:
+            raise ValueError("window_seconds must be finite and positive")
+        if not isinstance(max_window, int) or isinstance(max_window, bool) or max_window < 1:
+            raise ValueError("max_window must be a positive integer")
         self.red = redactor or Redactor()
         self.salt = secrets.token_bytes(32)           # pseudonym salt: per-process, never persisted
         self.propagator = Propagator(rules, prior)
@@ -836,6 +850,8 @@ class Atropos:
                   on_result: Callable[[int, PropagationReport, List[Signal], float], None],
                   queue_size: int = 64) -> None:
         """Bounded-queue pipeline: the producer awaits network I/O while CPU work runs in a worker thread."""
+        if not isinstance(queue_size, int) or isinstance(queue_size, bool) or queue_size < 1:
+            raise ValueError("queue_size must be a positive integer")
         q: "asyncio.Queue[Optional[List[Mapping[str, Any]]]]" = asyncio.Queue(maxsize=queue_size)
 
         async def produce() -> None:
@@ -876,8 +892,19 @@ class HTTPPollSource:
 
     def __init__(self, transport: SecureTransport, url: str, headers: Optional[Mapping[str, str]] = None,
                  interval: float = 5.0, max_batches: Optional[int] = None) -> None:
+        if not isinstance(interval, (int, float)) or isinstance(interval, bool) or not math.isfinite(interval) or interval <= 0:
+            raise ValueError("poll interval must be finite and positive")
+        if max_batches is not None and (
+            not isinstance(max_batches, int) or isinstance(max_batches, bool) or max_batches < 1
+        ):
+            raise ValueError("max_batches must be a positive integer or None")
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("poll URL must be an HTTP(S) URL without embedded credentials")
+        if headers is not None and not isinstance(headers, Mapping):
+            raise TypeError("headers must be a mapping")
         self.t, self.url, self.headers = transport, url, dict(headers or {})
-        self.interval, self.max_batches = interval, max_batches
+        self.interval, self.max_batches = float(interval), max_batches
 
     def __aiter__(self) -> AsyncIterator[List[Mapping[str, Any]]]:
         return self._gen()
