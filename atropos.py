@@ -208,7 +208,9 @@ class SecureTransport:
         parts = urllib.parse.urlsplit(real_url)
         if parts.scheme not in ("http", "https"):
             raise TransportError(f"scheme '{parts.scheme}' not allowed")
-        if self.allow_hosts is not None and (parts.hostname or "").lower() not in self.allow_hosts:
+        if not parts.hostname or parts.username or parts.password:
+            raise TransportError("URL must contain a host and must not contain credentials")
+        if self.allow_hosts is not None and parts.hostname.lower() not in self.allow_hosts:
             raise TransportError(f"host '{parts.hostname}' not in allowlist")
         real_headers.setdefault("User-Agent", f"atropos/{__version__}")
         last = "unknown error"
@@ -1095,6 +1097,33 @@ def selftest() -> int:
     vault.put("X_TOKEN", "tok_abcdef123456")
     check("vault injects placeholders", vault.inject("Bearer {{secret:X_TOKEN}}") == "Bearer tok_abcdef123456")
     check("vault repr hides values", "tok_abc" not in repr(vault))
+    try:
+        vault.put("SHORT", "abc")
+        check("short secrets rejected before they can leak into logs", False)
+    except ValueError:
+        check("short secrets rejected before they can leak into logs", True)
+    guard = _SafeRedirectHandler({"api.example.com"})
+    request = urllib.request.Request("https://api.example.com/start")
+    try:
+        guard.redirect_request(request, None, 302, "Found", {}, "https://evil.example/steal")
+        check("redirects cannot escape the host allowlist", False)
+    except TransportError:
+        check("redirects cannot escape the host allowlist", True)
+    try:
+        guard.redirect_request(request, None, 302, "Found", {}, "http://api.example.com/plain")
+        check("HTTPS downgrade redirects are blocked", False)
+    except TransportError:
+        check("HTTPS downgrade redirects are blocked", True)
+    check(
+        "same-host HTTPS redirect remains allowed",
+        guard.redirect_request(request, None, 302, "Found", {}, "https://api.example.com/next") is not None,
+    )
+    empty_allowlist = SecureTransport(vault, red, allow_hosts=[])
+    try:
+        empty_allowlist._blocking("GET", "http://api.example.com/", {}, None)
+        check("empty allowlist blocks every host", False)
+    except TransportError:
+        check("empty allowlist blocks every host", True)
     print("Propagation:")
     rep, sigs = Atropos().process(MockXStream(batches=1, per_batch=120).batch(0))
     check("fixpoint reached", 1 <= rep.rounds <= 8 and rep.pruned > 0)
