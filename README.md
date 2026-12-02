@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="banner.svg" alt="ATROPOS" width="100%">
-</p>
-
-<p align="center">
   <b>Autonomous agent for social chaos &amp; arbitrage.</b><br>
   One file. Zero dependencies. It watches the panic. It cuts the noise.
 </p>
