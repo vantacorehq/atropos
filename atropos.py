@@ -840,8 +840,16 @@ class Atropos:
                 self.window.append(p)
         if self.window:
             horizon = max(p.ts for p in self.window) - self.window_seconds
-            while self.window and (self.window[0].ts < horizon or len(self.window) > self.max_window):
-                self._ids.discard(self.window.popleft().id)
+            # Feed timestamps are not guaranteed to arrive in chronological
+            # order. Filtering only from the deque's left edge can retain an
+            # expired record behind a newer one indefinitely.
+            retained = [post for post in self.window if post.ts >= horizon]
+            retained_ids = {post.id for post in retained}
+            self._ids.intersection_update(retained_ids)
+            if len(retained) > self.max_window:
+                retained = retained[-self.max_window:]
+                self._ids.intersection_update(post.id for post in retained)
+            self.window = deque(retained)
         posts = list(self.window)
         report = self.propagator.run(posts)
         return report, self.builder.build(posts)
