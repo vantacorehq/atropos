@@ -46,5 +46,25 @@ def test_cli_value_parsers_reject_non_finite_and_malformed_values():
         at._header("Authorization")
 
 
+def test_window_prunes_expired_out_of_order_records():
+    engine = at.Atropos(window_seconds=300, max_window=10)
+    engine.process([
+        {"id": "newer", "text": "ordinary market update", "ts": 2_000, "user": {"id": "a"}},
+        {"id": "older", "text": "ordinary market update", "ts": 1_000, "user": {"id": "b"}},
+    ])
+    assert [post.id for post in engine.window] == ["newer"]
+    assert "older" not in engine._ids
+
+
+def test_window_cap_keeps_most_recent_arrivals():
+    engine = at.Atropos(window_seconds=10_000, max_window=2)
+    engine.process([
+        {"id": str(i), "text": "ordinary market update", "ts": 1_000 + i, "user": {"id": str(i)}}
+        for i in range(3)
+    ])
+    assert [post.id for post in engine.window] == ["1", "2"]
+    assert engine._ids == {"1", "2"}
+
+
 def test_selftest():
     assert at.selftest() == 0
