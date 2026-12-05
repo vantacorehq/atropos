@@ -46,6 +46,15 @@ def test_cli_value_parsers_reject_non_finite_and_malformed_values():
         at._header("Authorization")
 
 
+def test_epoch_parser_rejects_non_finite_and_preserves_epoch_zero():
+    assert at._to_epoch(float("nan")) is None
+    assert at._to_epoch(float("inf")) is None
+    assert at._to_epoch(float("-inf")) is None
+    assert at._to_epoch(True) is None
+    assert at._to_epoch(10**1000) is None
+    assert at._to_epoch(0) == 0.0
+
+
 def test_window_prunes_expired_out_of_order_records():
     engine = at.Atropos(window_seconds=300, max_window=10)
     engine.process([
