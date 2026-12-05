@@ -522,8 +522,9 @@ def _dig(d: Any, *keys: str, default: Any = None) -> Any:
 
 
 def _to_epoch(v: Any) -> Optional[float]:
-    if isinstance(v, (int, float)):
-        return float(v)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        value = float(v)
+        return value if math.isfinite(value) else None
     if isinstance(v, str):
         try:
             return _dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
@@ -544,7 +545,8 @@ def normalize(raw: Mapping[str, Any], red: Redactor, salt: bytes) -> Optional[Po
     user = _dig(raw, "user", "author", default={}) or {}
     handle = _dig(user, "id", "id_str", "screen_name", "username") or _dig(raw, "author_id") or "anon"
     author = hashlib.blake2b(f"{handle}".encode(), key=salt[:32], digest_size=6).hexdigest()
-    ts = _to_epoch(_dig(raw, "created_at", "ts", "timestamp")) or time.time()
+    parsed_ts = _to_epoch(_dig(raw, "created_at", "ts", "timestamp"))
+    ts = time.time() if parsed_ts is None else parsed_ts
     age = _dig(user, "account_age_days")
     if age is None:
         created = _to_epoch(_dig(user, "created_at"))
