@@ -51,6 +51,7 @@ def test_epoch_parser_rejects_non_finite_and_preserves_epoch_zero():
     assert at._to_epoch(float("inf")) is None
     assert at._to_epoch(float("-inf")) is None
     assert at._to_epoch(True) is None
+    assert at._to_epoch(10**1000) is None
     assert at._to_epoch(0) == 0.0
 
 
