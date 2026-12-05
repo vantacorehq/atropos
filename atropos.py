@@ -523,15 +523,20 @@ def _dig(d: Any, *keys: str, default: Any = None) -> Any:
 
 def _to_epoch(v: Any) -> Optional[float]:
     if isinstance(v, (int, float)) and not isinstance(v, bool):
-        value = float(v)
+        try:
+            value = float(v)
+        except (OverflowError, ValueError):
+            return None
         return value if math.isfinite(value) else None
     if isinstance(v, str):
         try:
-            return _dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+            value = _dt.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+            return value if math.isfinite(value) else None
+        except (ValueError, OverflowError, OSError):
             try:
-                return _dt.datetime.strptime(v, "%a %b %d %H:%M:%S %z %Y").timestamp()
-            except ValueError:
+                value = _dt.datetime.strptime(v, "%a %b %d %H:%M:%S %z %Y").timestamp()
+                return value if math.isfinite(value) else None
+            except (ValueError, OverflowError, OSError):
                 return None
     return None
 
